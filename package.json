@@ -1,0 +1,22 @@
+{
+  "name": "authentication-message-service",
+  "version": "1.0.0",
+  "description": "Clean Code SMS Authentication Module with OKmunja API",
+  "main": "src/services/authService.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "sms",
+    "authentication",
+    "otp",
+    "okmunja",
+    "clean-code"
+  ],
+  "author": "Underphase",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.16.0",
+    "dotenv": "^16.6.1"
+  }
+}
