@@ -1,89 +1,122 @@
+const axios = require('axios');
+
 /**
- * SMS 제공자를 위한 추상 베이스 클래스 (인터페이스 역할)
- * 추후 다른 알림톡/SMS API로 교체 시 이 클래스를 상속받아 구현합니다.
+ * SMS 제공자를 위한 추상 베이스 클래스
  */
 class SmsProvider {
-  /**
-   * 문자 발송 메서드
-   * @param {string} to - 수신 번호
-   * @param {string} message - 발송 메시지
-   * @returns {Promise<any>}
-   */
   async send(to, message) {
     throw new Error('send() 메서드가 구현되지 않았습니다.');
   }
 }
 
 /**
- * OK문자 API 전용 클라이언트
- * @extends SmsProvider
+ * 오케이문자(okmunja.co.kr) 공식 API 클라이언트
+ * 규격: HTTP POST, application/x-www-form-urlencoded, Pipe(|) response
  */
-const axios = require('axios');
-
 class OkmunjaClient extends SmsProvider {
   /**
-   * @param {Object} config - 설정 객체
-   * @param {string} config.apiKey - OK문자 API 키
-   * @param {string} config.sender - 발신 번호
-   * @param {string} [config.baseUrl='https://api.okmunja.co.kr'] - API 기본 URL (가칭)
+   * @param {Object} config
+   * @param {string} config.id - 오케이문자 아이디 (remote_id)
+   * @param {string} config.password - 오케이문자 패스워드 (remote_pass)
+   * @param {string} config.sender - 사전 등록된 발신번호 (remote_callback)
    */
-  constructor({ apiKey, sender, baseUrl = 'https://api.okmunja.co.kr' }) {
+  constructor({ id, password, sender }) {
     super();
-    this.apiKey = apiKey;
-    this.sender = sender;
-    this.client = axios.create({
-      baseURL: baseUrl,
-      timeout: 5000,
-      headers: {
-        'Authorization': `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json'
-      }
-    });
+    this.id = id;
+    this.password = password;
+    this.sender = sender.replace(/[^0-9]/g, ''); // 숫자만 허용
 
-    // SMS 단가 설정 (CRM 비용.xlsx 참고: 7.6원)
-    this.unitPrice = 7.6;
+    this.endpoints = {
+      SMS: 'https://www.okmunja.co.kr/Remote/RemoteSms.html',
+      LMS: 'https://www.okmunja.co.kr/Remote/RemoteMms.html'
+    };
   }
 
   /**
-   * OK문자 API를 통한 SMS 발송
-   * @param {string} to - 수신 번호
+   * 메시지 길이에 따라 SMS/LMS 엔드포인트 결정
+   * @param {string} message 
+   * @returns {string} Endpoint URL
+   */
+  _getEndpoint(message) {
+    // 한글 2바이트 계산 (RFC 규격보다는 오케이문자 바이트 제한 기준)
+    const byteLength = Buffer.byteLength(message, 'euc-kr'); 
+    return byteLength > 90 ? this.endpoints.LMS : this.endpoints.SMS;
+  }
+
+  /**
+   * 오케이문자 규격에 따른 문자 발송
+   * @param {string} to - 수신자 번호
    * @param {string} message - 발송 메시지
-   * @returns {Promise<Object>} API 응답 데이터
    */
   async send(to, message) {
+    const endpoint = this._getEndpoint(message);
+    const receiver = to.replace(/[^0-9]/g, '');
+
+    // Form Data 구성 (URLSearchParams 사용 시 자동으로 x-www-form-urlencoded 포맷팅)
+    const params = new URLSearchParams();
+    params.append('remote_id', this.id);
+    params.append('remote_pass', this.password);
+    params.append('remote_num', '1');
+    params.append('remote_phone', receiver);
+    params.append('remote_callback', this.sender);
+    params.append('remote_msg', message); // Axios가 내부적으로 인코딩 처리
+
     try {
-      // 실제 OK문자 API 스펙에 맞춰 필드명 조정 필요 (가상의 스펙 기반)
-      const response = await this.client.post('/v1/send/sms', {
-        sender: this.sender,
-        receiver: to,
-        content: message,
-        type: 'SMS', // 단문 메시지
-        price: this.unitPrice // 참고용 단가 정보 포함 가능
+      const response = await axios.post(endpoint, params, {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        responseType: 'text' // 응답이 문자열이므로 text 형식으로 받음
       });
 
-      return {
-        success: true,
-        messageId: response.data?.id || 'unknown',
-        raw: response.data
-      };
+      return this._parseResponse(response.data);
     } catch (error) {
       this._handleError(error);
     }
   }
 
   /**
-   * 에러 핸들링 내부 메서드
+   * 응답 문자열 파싱 (코드|메시지|잔액)
+   * @private
+   */
+  _parseResponse(data) {
+    if (!data || typeof data !== 'string') {
+      throw new Error('응답 데이터 형식이 올바르지 않습니다.');
+    }
+
+    const [code, message, balance] = data.split('|');
+
+    if (code === '0000') {
+      return {
+        success: true,
+        code,
+        message: '전송 성공',
+        balance: parseInt(balance, 10) || 0,
+        raw: data
+      };
+    }
+
+    // 실패 케이스
+    throw {
+      success: false,
+      code,
+      message: message || '알 수 없는 에러가 발생했습니다.',
+      balance: parseInt(balance, 10) || 0,
+      raw: data
+    };
+  }
+
+  /**
+   * HTTP 에러 핸들링
    * @private
    */
   _handleError(error) {
-    const errorResponse = error.response?.data;
-    console.error('[OkmunjaClient Error]:', errorResponse || error.message);
-    
+    if (error.success === false) throw error; // 이미 파싱된 비즈니스 에러
+
+    console.error('[OkmunjaClient Network Error]:', error.message);
     throw {
       success: false,
-      status: error.response?.status || 500,
-      message: errorResponse?.message || 'SMS 발송 중 오류가 발생했습니다.',
-      details: errorResponse
+      code: 'NETWORK_ERROR',
+      message: '네트워크 연결 오류가 발생했습니다.',
+      details: error.message
     };
   }
 }
