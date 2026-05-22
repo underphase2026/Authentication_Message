@@ -74,7 +74,7 @@ class OkmunjaClient extends SmsProvider {
   }
 
   /**
-   * 응답 문자열 파싱 (코드|메시지|잔액)
+   * 응답 문자열 파싱 (key=value|key=value... 형태 대응)
    * @private
    */
   _parseResponse(data) {
@@ -82,13 +82,23 @@ class OkmunjaClient extends SmsProvider {
       throw new Error('응답 데이터 형식이 올바르지 않습니다.');
     }
 
-    const [code, message, balance] = data.split('|');
+    // 파이프(|)로 분리하고 각 항목을 key=value 형태로 파싱
+    const parts = data.split('|');
+    const result = {};
+    parts.forEach(part => {
+      const [key, value] = part.split('=');
+      if (key) result[key.trim()] = value ? value.trim() : '';
+    });
+
+    const code = result.code;
+    const message = result.msg || '알 수 없는 응답';
+    const balance = result.balance || result.etc1 || '0'; // balance 필드가 없으면 etc1 등 확인
 
     if (code === '0000') {
       return {
         success: true,
         code,
-        message: '전송 성공',
+        message,
         balance: parseInt(balance, 10) || 0,
         raw: data
       };
@@ -97,8 +107,8 @@ class OkmunjaClient extends SmsProvider {
     // 실패 케이스
     throw {
       success: false,
-      code,
-      message: message || '알 수 없는 에러가 발생했습니다.',
+      code: code || 'UNKNOWN',
+      message: message,
       balance: parseInt(balance, 10) || 0,
       raw: data
     };
