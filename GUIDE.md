@@ -20,8 +20,13 @@ SENDER_NUMBER=등록된발신번호(숫자만)
 ### Step 2: 실환경 테스트
 작성된 `test_real.js`를 사용하여 실제 발송 여부를 확인합니다.
 ```bash
+# 기본 사용법
+node test_real.js [수신번호]
+
+# 예시 (본인 휴대폰 번호 입력)
 node test_real.js 01012345678
 ```
+실행 결과로 `✅ 발송 결과: 인증번호가 발송되었습니다.` 메시지가 출력되면 성공입니다.
 
 ## 3. 💡 구현 디테일 (Technical Notes)
 - **통신 방식**: `application/x-www-form-urlencoded`
